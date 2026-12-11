@@ -443,7 +443,10 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         } else if (block && block->image_src) {
             draw_placeholder(fb, block, placeholder_rect(rect, (int)used, line_height));
         } else if (s_line[0]) {
-            ttf_draw_text_px(fb, rect.x + indent, rect.y + (int)used + ttf_ascender_px(line_px), line_px,
+            // FIX(eye): 正文用单色字形渲染。灰阶在 16 级墨水屏上量化后细横画发虚发毛；
+            // 单色只有 fg/bg 两级，宋体细笔画更利落（同 ThingsOS 的单色字形方案）。
+            // 系统 UI 的按钮/标签早已用 ttf_draw_text_px_bw（tui_text 的 bw 参数），这里对齐。
+            ttf_draw_text_px_bw(fb, rect.x + indent, rect.y + (int)used + ttf_ascender_px(line_px), line_px,
                              s_line, EPD_DRAW_ALIGN_LEFT, 0, 15);
             if (s_underline && !heading) {
                 // 行下虚线：落在字下方、行间空白的中间，整行宽。/ Dashed rule under the text, mid-way into the line gap.

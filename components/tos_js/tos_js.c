@@ -222,6 +222,9 @@ static JSRuntime* s_rt;
 static JSContext* s_ctx;
 static const tos_js_app_t* s_app;
 static const tos_js_app_t* s_switch;
+// FIX(flicker): 记住上次带缓存的应用。重开同一应用不再 flush 图集/frame，
+// 避免每次打开都重新解码（表现为概率重载画面）；切到别的应用仍照旧清理。
+static const tos_js_app_t* s_cached_app;
 static int64_t s_deadline;
 static bool s_timed_out;
 static int64_t s_launch_ms;
@@ -787,7 +790,10 @@ static void build_frame(build_t* b, tos_node_t* n, JSValueConst o) {
     f->height = clamp_int(prop_int(o, "height", 0), 0, 2000);
     f->scale = clamp_int(prop_int(o, "scale", 1), 1, 4);
     f->bg = clamp_int(prop_int(o, "bg", 15), 0, 15);
-    f->ghost_every = clamp_int(prop_int(o, "ghostEvery", 20), 0, 1000);
+    // FIX(ghosting): 默认 20 -> 8。联网应用每 20 次局部刷新才 GC16 一次，
+    // 静置时像素电平漂移，画面发灰发淡；8 次全刷一次明显改善，代价是稍多闪屏。
+    // 应用仍可在 app.js 里显式设 ghostEvery 覆盖此默认值。
+    f->ghost_every = clamp_int(prop_int(o, "ghostEvery", 8), 0, 1000);
     f->busy = prop_bool(o, "busy");
     const char* fb = prop_str(b, o, "feedback");
     f->feedback = !fb || !strcmp(fb, "invert") ? 1 : !strcmp(fb, "box") ? 2 : 0;
@@ -4374,7 +4380,13 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_switch = NULL;
     s_first_render = true;
     s_last_title[0] = 0;
-    tos_ui_forget_pages();
+    if (s_cached_app != app) {
+        // 换了应用：清页码记忆 + 放掉上一个应用的画布图集/frame 缓冲。
+        tos_ui_forget_pages();
+        s_cached_app = app;
+    }
+    // 同一应用重启：跳过 flush，复用已解码的图集/frame，避免画面重载。
+    // 页码记忆本身影响很小（回到上次阅读位置反而更自然），不清。
     s_on_back = s_on_key = JS_UNDEFINED;
     memset(s_timers, 0, sizeof(s_timers));
     install_api();
