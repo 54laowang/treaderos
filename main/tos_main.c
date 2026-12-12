@@ -63,6 +63,11 @@ static const char* TAG = "tos";
 #define POWER_KEY_POLL_MS 200
 // 唤醒或开机后这段时间里的电源键短按不算。/ Ignore power-key shorts this long after boot or wake.
 #define KEY_IGNORE_MS 2000
+// 阅读页静置超过这个时间（无翻页/触摸）做一次 GC16 全刷，清掉局刷累积的上一页灰残影。
+// 只刷一次，直到下次输入重新计时；要小于自动锁屏时间（默认 2 分钟），锁屏流程本身已用 GC16 刷回。
+// / After this much idle time on a reading page, do one GC16 full refresh to clear gray ghosting
+// accumulated by partial updates. Once only, until the next input resets it; keep it below auto-lock.
+#define SETTLE_IDLE_MS 20000
 // 横向移动超过这么多算滑动翻页，超过 TAP_SLOP 算滑出、取消点按。/ Horizontal travel past this is a page swipe; past
 // TAP_SLOP the tap is cancelled.
 #define SWIPE_PX 100
@@ -755,9 +760,10 @@ static void ui_run(void) {
             remove(WAKE_FACE);
         }
     }
-    // 正文字重照 Treader 标准档（500，粗体 750）：400 的细字在墨水屏上偏淡。/ Body weight as Treader's standard level
-    // (500, bold 750): 400 looks faint on e-ink.
-    ttf_set_base_weight(500);
+    // 正文字重 650（半粗）：500 的宋体细横画在二值渲染下偏细、锯齿明显，650 让笔画更黑实。
+    // / Body weight 650 (semi-bold): 500's thin serif strokes look faint and jagged after 1-bit
+    // rendering; 650 makes strokes noticeably darker and fuller (matches ThingsOS look).
+    ttf_set_base_weight(650);
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
     tos_transfer_set_screen(s_w, s_h);
@@ -908,6 +914,7 @@ static void ui_run(void) {
     // 不算空闲。/ Auto-lock (after Treader): lock once the set minutes pass since the last touch or key; an open
     // transfer, an app waiting on the network or a background file job do not count as idle.
     int64_t last_input_ms = esp_timer_get_time() / 1000, last_power_cfg_ms = 0;
+    bool settle_done = false;  // 本轮静置是否已刷过 / whether this idle stretch already settled
     tos_net_status_t power = {.lock_idle = 2};
     int64_t loop_prev_ms = esp_timer_get_time() / 1000;
     for (;;) {
@@ -921,12 +928,26 @@ static void ui_run(void) {
             last_power_cfg_ms = now;
             tos_net_status(&power);
         }
-        if (down || tos_ui_xfer_active() || tos_js_busy()) last_input_ms = now;
+        if (down || tos_ui_xfer_active() || tos_js_busy()) {
+            last_input_ms = now;
+            // 有输入：允许下一次静止后再做一次静置全刷。/ New input: allow one more idle settle later.
+            settle_done = false;
+        }
+        // 静置清残影：阅读页停手超过 SETTLE_IDLE_MS、本轮还没刷过，就整屏 GC16 一次，
+        // 把局刷累积的上一页灰影压干净。只刷一次，避免一直盯着看时反复闪屏；翻页/触摸会重新计时。
+        // / Idle settle: on a resting reading page past SETTLE_IDLE_MS, do one full GC16 to clear
+        // ghosting from partial updates. Once per idle stretch; input restarts the timer.
+        if (!down && !settle_done && tos_ui_read_active() && now - last_input_ms >= SETTLE_IDLE_MS) {
+            ESP_LOGI(TAG, "idle settle: GC16 after %lld ms", (long long)(now - last_input_ms));
+            settle_done = true;
+            present(tos_ui_redraw(TOS_REFRESH_GC16));
+        }
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
             ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
             lock_or_off(power.lock_mode);
             down = false;
             last_input_ms = esp_timer_get_time() / 1000;
+            settle_done = false;  // 解锁后重新计时静置全刷 / re-arm idle settle after unlock
             ignore_key_until = last_input_ms + KEY_IGNORE_MS;
             continue;
         }

@@ -248,7 +248,9 @@ static int s_depth, s_bold_weight = 750;
 static void bold(bool on) { ttf_set_weight(on ? s_bold_weight : ttf_base_weight()); }
 
 void tos_ui_set_text_depth(int level) {
-    static const int BODY[3] = {500, 600, 700}, BOLD[3] = {750, 800, 800};
+    // 整体加重一档：500 的宋体在二值渲染下偏细锯齿，650 起笔画更黑实。
+    // / Shifted up one step: 500 serif is thin/jagged after 1-bit rendering; 650+ is darker and fuller.
+    static const int BODY[3] = {650, 700, 750}, BOLD[3] = {800, 800, 800};
     static const uint8_t SUB[3] = {0x33, 0x11, 0x00};
     if (level < 0 || level > 2) level = 0;
     s_depth = level;

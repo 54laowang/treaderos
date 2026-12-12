@@ -443,11 +443,13 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         } else if (block && block->image_src) {
             draw_placeholder(fb, block, placeholder_rect(rect, (int)used, line_height));
         } else if (s_line[0]) {
-            // FIX(eye): 正文用单色字形渲染。灰阶在 16 级墨水屏上量化后细横画发虚发毛；
-            // 单色只有 fg/bg 两级，宋体细笔画更利落（同 ThingsOS 的单色字形方案）。
-            // 系统 UI 的按钮/标签早已用 ttf_draw_text_px_bw（tui_text 的 bw 参数），这里对齐。
-            ttf_draw_text_px_bw(fb, rect.x + indent, rect.y + (int)used + ttf_ascender_px(line_px), line_px,
-                             s_line, EPD_DRAW_ALIGN_LEFT, 0, 15);
+            // FIX(eye): 正文回到 16 灰阶渲染，与系统 UI 的文字一致（tui_text 的 bw=false 走 ttf_draw_text_px）。
+            // 之前用单色 ttf_draw_text_px_bw：过渡灰被二值阈值一刀切成黑白，斜画/细横画成阶梯状锯齿。
+            // 灰阶保留边缘过渡（这块屏有 16 灰），配合字重 650 既平滑又黑实；系统 UI 用灰阶看起来正常即为佐证。
+            // 颜色用 8 位 0x00/0xFF（与 INK_BLACK/INK_WHITE 一致）：灰阶函数会真实混合 fg/bg，
+            // 不能再传单色路径的哨兵值 0/15，否则背景会被画成深灰。
+            ttf_draw_text_px(fb, rect.x + indent, rect.y + (int)used + ttf_ascender_px(line_px), line_px,
+                             s_line, EPD_DRAW_ALIGN_LEFT, 0x00, 0xFF);
             if (s_underline && !heading) {
                 // 行下虚线：落在字下方、行间空白的中间，整行宽。/ Dashed rule under the text, mid-way into the line gap.
                 const int gap = line_height - line_px;

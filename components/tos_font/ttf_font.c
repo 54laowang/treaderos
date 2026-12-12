@@ -2750,9 +2750,12 @@ void ttf_draw_text_px_bw(
             for (int gy = 0; gy < glyph->height; gy++) {
                 int yy = y - glyph->top + gy;
                 for (int gx = 0; gx < glyph->width; gx++) {
-                    // 原来是 8 位覆盖率过半；换成墨量是 10 级以上（只差覆盖率 128、129 两档）。/ Was 8-bit
-                    // coverage at half or more; as ink that is level 10 and up (only coverage 128 and 129 differ).
-                    uint8_t ink = glyph_level(glyph, gx, gy) >= 10 ? fg : bg;
+                    // 单色阈值 10->8：10 要求覆盖率约 2/3 才算黑，宋体细笔画的边缘大半被丢成白，
+                    // 字发虚发毛。8 接近"墨量过半"，保留更多中等覆盖率的边缘像素，笔画更饱满扎实；
+                    // 代价是极细笔画可能略粗，需真机看。/ Threshold 10->8: 10 needed ~2/3 coverage to
+                    // turn a pixel black, dropping most thin-stroke edges (fuzzy). 8 is closer to
+                    // "half ink", keeping mid-coverage edge pixels so strokes look fuller.
+                    uint8_t ink = glyph_level(glyph, gx, gy) >= 8 ? fg : bg;
                     if (ink == bg) continue;
                     epd_draw_pixel(cursor_x + glyph->left + gx, yy, ink, framebuffer);
                 }
