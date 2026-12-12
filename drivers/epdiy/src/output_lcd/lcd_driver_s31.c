@@ -382,7 +382,7 @@ static esp_err_t init_lcd_peripheral(void) {
     ESP_RETURN_ON_ERROR(esp_clk_tree_enable_src((soc_module_clk_t)LCD_CLK_SRC_PLL160M, true), TAG, "lcd clk src");
     PERIPH_RCC_ATOMIC() {
         lcd_ll_enable_clock(lcd.hal.dev, true);
-        lcd_ll_select_clk_src(lcd.hal.dev, LCD_CLK_SRC_PLL160M);
+        lcd_ll_select_clk_src(0, LCD_CLK_SRC_PLL160M);
     }
     // 传输缓冲防供数不足；复位后会清掉，复位后再开一次。/ The transfer buffer guards against underruns; a reset clears
     // it, so it is enabled again after the reset.
@@ -481,7 +481,7 @@ void epd_lcd_set_pixel_clock_MHz(int frequency) {
     hal_utils_clk_div_t clk_div = {};
     const uint32_t freq = lcd_hal_cal_pclk_freq(&lcd.hal, LCD_SRC_HZ, lcd.config.pixel_clock, &clk_div);
     PERIPH_RCC_ATOMIC() {
-        lcd_ll_set_group_clock_coeff(lcd.hal.dev, (int)clk_div.integer, (int)clk_div.denominator,
+        lcd_ll_set_group_clock_coeff(0, (int)clk_div.integer, (int)clk_div.denominator,
                                      (int)clk_div.numerator);
     }
     // HAL 只写了 HP 那一级。LCD 寄存器里时钟门默认关、二级分频默认 4（像素钟只剩约 5 MHz），这里打开时钟门、

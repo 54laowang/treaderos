@@ -4,7 +4,7 @@
  *
  * E0470A01（684×1216，40pin）的 epdiy 波形。
  * 自行调整屏幕波形会使设备失去保修。
- *   E0470_WAVEFORM         默认：裁剪 GC16 36 相 / GL16 37 相 + 50/50 阈值 DU
+ *   E0470_WAVEFORM         默认：裁剪 GC16 39 相 / GL16 40 相 + 50/50 阈值 DU
  *   E0470_FULL_WAVEFORM    GC16 / GL16 各 48 相，一个温度档 0-50°C
  *   E0470_GRAY8_WAVEFORM   8 灰阶：GC16 / GL16 各 30 相，灰阶少一半换来整屏约 360ms
  *   E0470_FOLLOW_WAVEFORM  跟随 DU：8 帧（黑 7 / 白 8），用于触摸笔迹
@@ -14,7 +14,7 @@
  *
  * epdiy waveforms for the E0470A01 (684×1216, 40-pin).
  * Changing panel waveforms voids the warranty.
- *   E0470_WAVEFORM         Default: trimmed GC16 36 / GL16 37 + 50/50 threshold DU
+ *   E0470_WAVEFORM         Default: trimmed GC16 39 / GL16 40 + 50/50 threshold DU
  *   E0470_FULL_WAVEFORM    GC16 / GL16 48 phases each, one 0–50°C temp range
  *   E0470_GRAY8_WAVEFORM   8-gray: GC16 / GL16 30 phases; half the steps, ~360 ms full
  *   E0470_FOLLOW_WAVEFORM  Follow DU: 8 frames (black 7 / white 8) for touch ink
@@ -53,18 +53,23 @@ extern const EpdWaveform E0470_FULL_WAVEFORM;
 #define E0470_GRAY8_GL16_FRAMES 30
 extern const EpdWaveform E0470_GRAY8_WAVEFORM;
 
-/// 裁剪版保留新屏所需的 3 个尾部保持相。完整48相实测未明显改善边缘残影，因此恢复
-/// 已验证的主动段裁剪，避免无收益地增加约150ms；无损前导保持跳过仍由渲染器执行。
-/// / Trim keeps the 3 trailing hold phases the new panel needs. The full 48
-/// did not clearly help edge ghosting, so the proven active-segment trim is
-/// restored instead of adding ~150 ms for no gain. Lossless leading-hold
-/// skip is still done by the renderer.
-#define E0470_TRIM_ERASE_MAX 11
+/// 裁剪版保留新屏所需的 3 个尾部保持相。erase_max 11 擦除余量偏小，静置后上一页
+/// 灰残影会先出来；这里 11->14，多留 3 相擦除把旧像素推得更干净，代价是每次刷新
+/// 多约 60ms。sat_cut/white_sat_cut/hold 不变，灰阶梯子不受影响。
+/// 主机端按 e0470_waveform_trim 同算法算过：erase_max=14,sat_cut=5,hold=3 时
+/// GC16=39 相、GL16=40 相（11 时 36/37 与旧宏吻合），帧数宏同步更新以过 assert。
+/// / Trim keeps the 3 trailing hold phases. erase_max 11 left too little erase
+/// margin and old-page gray ghosting showed first; 11->14 keeps 3 more erase
+/// phases to push old pixels cleaner, ~60 ms slower per full refresh. sat_cut,
+/// white_sat_cut and hold are unchanged so the gray ladder is untouched.
+/// Phase counts were verified off-target with the same trim algorithm:
+/// erase_max=14,sat_cut=5,hold=3 -> GC16 39 / GL16 37+3=40 (11 -> 36/37).
+#define E0470_TRIM_ERASE_MAX 14
 #define E0470_TRIM_SAT_CUT 5
 #define E0470_TRIM_WHITE_SAT_CUT 0
 #define E0470_TRIM_HOLD 3
-#define E0470_GC16_FRAMES 36
-#define E0470_GL16_FRAMES 37
+#define E0470_GC16_FRAMES 39
+#define E0470_GL16_FRAMES 40
 
 /// 帧周期取算法文档第 8 节的设计点 ν≈90Hz。
 /// / Frame period is the §8 design point ν≈90 Hz.

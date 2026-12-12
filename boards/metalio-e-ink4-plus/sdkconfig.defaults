@@ -23,3 +23,6 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=4
+# IDF v6.1 的 libnet80211.a 无条件引用 FTM 校准符号，关掉 FTM 会链接失败。
+# IDF v6.1's libnet80211.a references FTM calibration symbols unconditionally; disabling FTM breaks the link.
+CONFIG_ESP_WIFI_FTM_ENABLE=y
