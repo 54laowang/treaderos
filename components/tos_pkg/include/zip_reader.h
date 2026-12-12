@@ -6,7 +6,9 @@
  * Read-only, bounded ZIP entry access for EPUB.
  *
  * 冻结：长篇书籍允许最多 32768 条目、每条输出 4 MiB；不写文件、不支持加密或 ZIP64。
+ * 接受 deflate 选项提示位（general purpose bit 4），仍拒绝加密与掩码头等危险标志。
  * Frozen: allow long books up to 32768 entries and 4 MiB output per entry; no writes, encryption or ZIP64.
+ * Accepts the deflate option hint bit (general purpose bit 4); encryption and masked headers stay rejected.
  */
 #pragma once
 #include <stddef.h>

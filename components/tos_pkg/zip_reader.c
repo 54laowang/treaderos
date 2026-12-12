@@ -170,7 +170,14 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
         uint16_t name_len = u16(h + 28), extra_len = u16(h + 30), comment_len = u16(h + 32);
         uint32_t record_len = 46U + (uint32_t)name_len + extra_len + comment_len;
         err = ESP_ERR_NOT_SUPPORTED;
-        if ((entry->flags & ~UINT16_C(0x080e)) || u16(h + 34) ||
+        // bit 4 (0x10) 是 deflate 压缩选项提示（增强 deflate / 压缩级别），不影响标准 raw
+        // deflate 数据；calibre 等生成的 EPUB 会置位它，旧掩码会导致整本书打不开。
+        // 仍拒绝 bit 0 加密、bit 13+ 掩码头等危险标志；解压前仍校验 local header 的
+        // flag/method 一致性与 CRC，放宽这一位不会放过损坏或恶意数据。
+        // Bit 4 is a deflate compression-option hint, not a different stream format.
+        // Calibre-produced EPUBs set it; the old mask rejected the whole book.
+        // Encryption and masked-header flags remain rejected; local header and CRC are still verified.
+        if ((entry->flags & ~UINT16_C(0x081e)) || u16(h + 34) ||
             (entry->method != 0 && entry->method != 8)) goto fail;
         err = ESP_ERR_INVALID_SIZE;
         // 单张大图不该让整个包打不开；按条目解压时各自再查上限。/ One large image must not make the whole archive
