@@ -1,0 +1,36 @@
+第一轮修复：三个基础显示问题（应用重载 / 背景发灰 / 字边缘毛糙）
+日期：2026-12-12    提交：e464e79
+基线：5a29000（番茄书库 0.3.10）
+
+【问题 1】打开应用概率性重载整个画面
+根因：components/tos_js/tos_js.c 的 tos_js_start() 每次都无条件调用
+      tos_ui_forget_pages()，把画布图集 / frame 缓存全清掉，重新打开同一应用
+      必须重新解码图片并重建界面，表现为"概率重载画面"（缓存命中与否决定快慢）。
+修复：改为按应用归属缓存。新增 static const tos_js_app_t* s_cached_app；
+      仅当 s_cached_app != app（换了应用）时才 tos_ui_forget_pages() 并更新记录，
+      同一应用重启跳过 flush，复用已解码的图集/frame。
+副作用：页码记忆也不清了 —— 重开应用回到上次位置，反而更自然。
+
+【问题 2】画面打开一会儿背景发灰
+根因：局部刷新累积的像素电平漂移，而 GC16 全刷间隔太长。
+修复：
+- components/tos_ui/tos_read.c：SETTLE_EVERY 10 -> 5（每 5 页整屏 GC16 一次）
+- components/tos_js/tos_js.c：build_frame() 里 ghostEvery 默认值 20 -> 8
+  （联网应用每 20 次局刷才 GC16 一次，太久；应用仍可在 app.js 显式覆盖）
+代价：闪屏略增。
+
+【问题 3】阅读正文边缘毛糙
+当时的判断：正文走灰阶字形，16 级量化后细笔画发虚，于是改为单色绘制。
+修复：components/tos_book/book_layout.c 正文改用 ttf_draw_text_px_bw(fb, ..., 0, 15)。
+※ 回头看不成立：这一步正是后来"锯齿"的来源（第四轮改回灰阶并修好）。
+  系统 UI 一直走的是灰阶 ttf_draw_text_px，观感正常，当时注释误以为系统 UI 也用 bw。
+
+【附带】components/tos_font/ttf_font.c 的 ttf_draw_text_px_bw 墨量阈值 10 -> 8
+      （10 要求覆盖率约 2/3 才判黑，细笔画边缘大半被丢成白、发虚；
+       8 接近"墨量过半"，保留更多边缘像素，笔画更饱满。
+
+【主机渲染回归】
+修复前后 CHECK 数均为 106（仓库基线问题，非本次引入），通过项 549 保持一致。
+
+【刷机】
+分段刷机保留 NVS（配对令牌 / Wi-Fi 配置不丢），命令见 FLASH.txt。

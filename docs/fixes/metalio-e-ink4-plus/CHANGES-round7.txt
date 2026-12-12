@@ -1,0 +1,96 @@
+第七轮修复：静置发灰（白底随静置漂移变灰）
+日期：2026-12-12
+
+【现象】
+阅读页静置一会儿，白底整体逐渐发灰；第五轮的"周期性普通 GC16 全刷"没压住。
+
+【排查（推翻了两个想当然的结论）】
+1. 波形表没问题：复现 e0470 GC16 表，白底 15→15 有完整的 18 黑推 + 17 白推
+   抖白动作，to=15 的所有起点白推都是 17 相，力度足够推到饱和白。所以
+   "GC16 对白底空刷"不成立。
+2. 触发条件没问题：静置 15s（原 20s）远小于默认 2 分钟自动锁屏，锁屏前能刷多次；
+   阅读页 tos_js_busy() 为 false，last_input_ms 能正常推进。
+
+【真正 root cause】
+静置全刷走的是普通差分全刷 update_display_full()，它基于 back_fb 作差。阅读页大量
+用 DU/GL16 局部刷，back_fb 记的目标灰度会和物理屏的实际残留状态脱节；静置时画面没变，
+差分图里白底是 (15,15) 原地抖白，净推动被削弱，压不住持续的电荷漂移。
+
+系统里锁屏/唤醒/关机用的是更强的 from-white 全刷 epd_hl_update_screen_from_white()：
+先把 back_fb 全设白再走 GC16，白底每个像素都过完整 15→15 LUT，是已验证的最强复位。
+静置复位应该用同一手段，而不是普通差分全刷。
+
+【修复】
+main/tos_main.c 静置周期刷新：
+- 先 (void)tos_ui_redraw(TOS_REFRESH_NONE) 重画当前页刷新 front_fb（避免把旧帧刷成白屏）
+- 再 guard_draw_result(&s_hl, update_display_from_white(&s_hl)) 从白基准 GC16 全刷
+- SETTLE_IDLE_MS 20s -> 15s
+- 日志改为 "idle settle: from-white GC16"
+
+不改波形表、不改其他刷新路径（翻页 DU/GL16、局刷、锁屏唤醒均保持原样），风险最低。
+
+【验证要点】
+刷入后打开一本书静置 1-2 分钟：白底应保持纯白不再逐渐发灰；每 15s 会有一次全屏
+复位刷（短暂闪烁），这是预期行为。若仍发灰，需抓串口日志确认静置刷新是否在跑。
+
+【提交】
+37bc2f9 fix(epd): 静置发灰改用从白强复位全刷
+分支 fix/three-issues（fork 54laowang）。
+
+【刷机受阻诊断 2026-12-12】
+本轮固件已编译、已推送、已就位（app ELF SHA 3fdf33e9 / compile 08:40:41），
+但多次刷入均卡在 esptool "Download mode successfully detected, but getting no
+sync reply: The serial TX path seems to be down"。
+
+已排除：
+- esptool 版本：5.7.0 与回退的 5.6.0 报完全相同的错。
+- 复位方式：usb-reset / default-reset / no-reset / no-reset-no-sync / custom
+  (加长延时+正确极性) 全部试过；单进程保持句柄、底层 DTR/RTS 序列、真实 SLIP
+  sync 字节、高频抢窗口脚本，均失败。
+- 芯片状态：no-reset chip-id 报 "No serial data received" = app 正常运行，
+  没有卡在下载模式；default-reset 时芯片能进下载模式并发 boot 日志（RX 通），
+  但主机->芯片方向（TX）物理上不成立。
+- OTA / TF 卡通道：TreaderOS launcher.js 明确 "不做 OTA"，无卡刷通道，只能 USB。
+
+设备当前状态：app 正常运行在 round6 固件（epub 已修复、两本书可打开），未变砖。
+root cause 指向 ESP32-S31 内建 USB-Serial/JTAG 进入了软件无法恢复的单向通信状态；
+按 2026-11-27 救砖记录，唯一出路是物理按住真正的 BOOT 脚（GPIO61，橙色键是
+电源键无效）上电，让芯片稳定停在 ROM 下载模式后再 --before no-reset 写入。
+用户已按设备两个按键上电均未奏效，可能需要拆机短接 GPIO61 或换一根数据 USB 线。
+
+- 换数据线重试（2026-12-12 11:54）：换线后连刷 4 次仍失败，错误在
+  "TX path down" 与 "No more data to read" 间抖动；no-reset 判据仍是
+  "No serial data received"（app 正常运行）。排除线材因素，坐实设备端
+  USB-Serial/JTAG 状态问题。
+
+【真正 root cause（2026-12-12 12:20 坐实）】
+不是 TX 通道坏了，而是 **TreaderOS 在启动早期就把 USB-Serial/JTAG 关掉了**。
+
+判据：抓完整启动日志，正常跑到
+  I (2462) sleep_gpio: Configure to i
+紧接着 pyserial 就报 errno 6 "Device not configured" —— USB 在 sleep_gpio
+配置阶段被 app 关闭（省电策略），屏幕黑也是同一个原因（没跑到显示初始化）。
+
+这解释了之前所有现象：
+- app 运行时 USB 控制通道已消失，esptool 的 DTR/RTS 复位信号送不进芯片，
+  所以 usb-reset / default-reset 全部无效，端口也不重枚举。
+- 之前偶尔能进下载模式并收到 boot 日志（RX 通），但 sync（TX）无回应，
+  因为那次复位并未真正落到 ROM，芯片仍在 app 里。
+- 冷启动（拔插 USB）对电池供电设备根本不构成复位，SoC 一直在电池供电下运行。
+
+【唯一可靠的刷机方法：按住 BOOT 的同时让复位发生】
+ROM 只在复位瞬间采样 GPIO61(BOOT)：那一刻为低才进下载模式。
+app 在跑时无法用软件复位，但可以让 esptool 反复发 usb-reset，
+只要某次复位恰好落在"用户按住 BOOT"的窗口内，ROM 就判定为下载模式，
+不会再启动 app、也就不会关 USB，写入即可完成。
+
+固化为脚本 /tmp/flash_holdboot.py（思路）：
+  循环: 找 /dev/cu.usbmodem* -> esptool --before usb-reset --after no-reset chip-id
+        成功则立即 --before no-reset --after watchdog-reset write-flash
+用户操作: USB 插着，按住 BOOT（本机为橙色 AI 键）保持 1-2 分钟不要松手。
+
+本轮实测：第 12 次尝试命中，芯片 ESP32-S31NRV16 / MAC 1c:29:04:d5:30:e2，
+Wrote 10984560 bytes at 0x10000，Hash of data verified，watchdog 硬复位。
+刷后日志确认 app ELF SHA256 = 3fdf33e9a（round7 新固件），旧版为 5345e30fc。
+烧写参数与其他轮一致：0x2000 bootloader / 0x8000 partition-table / 0x10000 app，
+flash-mode dio / 16MB / 80m，NVS 未动（配对与 Wi-Fi 设置保留）。

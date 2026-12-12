@@ -1,0 +1,42 @@
+第六轮修复：calibre 生成的 EPUB 整本打不开
+日期：2026-12-12
+
+【现象】
+《回到过去变成猫 (陈词滥调).epub》和《万历十五年 (增订本).epub》在书架上点开无反应，
+一直提示打不开。这两本书都不是章节名带冒号的情况，上一轮修的 resolve_path() 冒号白名单
+对它们无效。
+
+【根因】
+这两本书由 calibre 重新打包，ZIP 中央目录里每个条目的 general purpose flag 是 0x0816
+（bit 1/2 = deflate 压缩等级，bit 3 = data descriptor，bit 4 = deflate 选项提示，
+bit 11 = UTF-8 文件名），而书库里能打开的书是 0x0800 或 0x0000。
+
+components/tos_pkg/zip_reader.c 中打开 ZIP 时的校验写的是：
+
+    if ((entry->flags & ~UINT16_C(0x080e)) || ...) goto fail;
+
+掩码 0x080e 不含 bit 4 (0x10)，于是 zip_open() 直接返回 ESP_ERR_NOT_SUPPORTED，
+整本书在打开 ZIP 阶段就被拒绝，根本走不到 OPF/spine 解析。
+
+bit 4 只是 deflate 的压缩选项/增强提示，不改变数据流格式；已逐条目验证这两本书的所有
+deflate 条目都能用标准 raw deflate 正常解压且 CRC 全部正确。
+
+【修复】
+1. components/tos_pkg/zip_reader.c
+   掩码 0x080e -> 0x081e，允许 bit 4 的 deflate 选项提示位。
+   仍然拒绝 bit 0（加密）、bit 13+（掩带头）等危险标志；解压时依旧校验
+   local header 的 flag/method 与中央目录一致，并逐条目校验 CRC，
+   因此放宽这一位不会放过损坏或恶意数据。
+2. components/tos_pkg/include/zip_reader.h
+   注释同步说明接受 bit 4。
+
+【验证】
+- 逐条目 raw deflate 解压：两本书 437/73 个压缩条目 CRC 全部通过。
+- 索引对比：书库中能打开的书 flag 为 0x0800/0x0000，打不开的两本为 0x0816，
+  与根因一致。
+- ESP-IDF v6.1 增量编译通过；分段刷机写入并校验 hash 通过（保留 NVS）。
+- 16MB 整片镜像的 app 区已同步替换，NVS 原样保留。
+
+【刷入文件】
+- firmware-metalio-fixed/TreaderOS.bin（分段刷机，推荐）
+- firmware-metalio-fixed/TreaderOS-metalio-e-ink4-plus-fixed-16MB.bin（整片，NVS 保留）

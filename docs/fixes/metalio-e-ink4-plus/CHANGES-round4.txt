@@ -1,0 +1,30 @@
+TreaderOS 固件（Metalio E-Ink4-Plus / ESP32-S31）—— 第四轮：正文锯齿对症修复
+编译时间：2026-12-12
+源码分支：fix/three-issues
+
+【用户反馈的关键线索】
+系统设置字体显示正常，只有阅读正文有锯齿。
+=> 字体文件与渲染引擎都没问题，问题锁定在阅读正文那条绘制分支。
+
+【根因】
+components/tos_book/book_layout.c 的正文绘制走 ttf_draw_text_px_bw（二值渲染），
+过渡灰被阈值一刀切成黑/白，斜画与细横画成阶梯状锯齿。
+而系统 UI 的文字走 ttf_draw_text_px（16 灰阶，tui_text 的 bw=false），边缘平滑正常。
+第一轮注释误以为"系统 UI 也用 bw"，把正文改成了二值，这是锯齿的真正来源。
+
+【本轮修复】正文改回 16 灰阶渲染，与系统 UI 完全一致
+文件：components/tos_book/book_layout.c
+  ttf_draw_text_px_bw(fb, ..., 0, 15)  ->  ttf_draw_text_px(fb, ..., 0x00, 0xFF)
+- 灰阶保留 16 级边缘过渡，锯齿消除；配合第三轮的字重 650，既平滑又黑实。
+- 颜色必须用 0x00/0xFF（8 位高 4 位 = 黑/白，与 INK_BLACK/INK_WHITE 一致）：
+  epd_draw_pixel 取 color 高 4 位写入 4bit framebuffer；单色路径的哨兵值 0/15
+  不能用于灰阶函数（bg=15 会被画成黑）。
+- 保留字重 650：系统 UI 用相同灰阶 + 650 观感正常，证明这条路径可用。
+
+【不变】
+- 第三轮字重 650（正文与深浅三档）。
+- 第二轮残影修复（波形 erase_max=14 + 静置 20 秒 GC16）。
+- 第一轮应用缓存、IDF v6.1 两处适配。
+
+【刷机】
+分段刷机保留 NVS，命令见 FLASH.txt。

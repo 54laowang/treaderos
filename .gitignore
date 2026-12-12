@@ -13,3 +13,6 @@ docs/local/
 !sdcard/ime/*.bin
 # 自己本地做的应用，不上传 GitHub。/ Apps made locally for yourself; never pushed to GitHub.
 local_app/
+
+# 编辑过程留下的原始文件备份，不入库。/ Editor .orig backups, never committed.
+*.orig

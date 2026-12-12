@@ -1,0 +1,87 @@
+TreaderOS 固件（Metalio E-Ink4-Plus / ESP32-S31）—— 显示问题修复版
+编译时间：2026-12-12
+源码分支：fix/three-issues（已推送 fork 54laowang），本目录为最终刷入版
+
+【包含的修复（共七轮）】
+一轮：
+1. 字边缘毛糙：改单色字形渲染（后经三轮/四轮进一步修正，最终见下）。
+2. 应用重载闪烁：记住上次带缓存的应用，重开同一应用不再 flush 图集/frame（s_cached_app）。
+3. ghosting：联网应用局部刷新 GC16 间隔 20 -> 8。
+
+二轮：
+4. 上一页灰影残留：波形擦除余量 erase_max 11->14（GC16 36->39 相 / GL16 37->40 相）；
+   阅读页静置 20 秒自动 GC16 一次。
+
+三轮：
+5. 正文字重 500->650（文字深浅三档整体上移），笔画更黑实。
+
+四轮（锯齿根因）：
+6. 阅读正文从二值渲染 ttf_draw_text_px_bw 改回 16 灰阶 ttf_draw_text_px(0x00,0xFF)，
+   与系统 UI 一致，正文锯齿消除（已验收通过）。
+
+五轮（本版新增）：
+7. 静置发灰：静置全刷从"一次性"改为"周期性"——阅读页停手后每 20 秒整屏 GC16 一次
+   （白底电荷随静置时间漂移变灰，一次全刷压不住长时间盯读），翻页全刷间隔 5->4 页。
+8. 部分 epub 打不开：book_epub.c 的 resolve_path() 原写死拒绝所有冒号，误伤章节名带冒号的
+   合法 epub（如《天才俱乐部》576 章全是 Text/_*:::**.xhtml）。改为只拒绝已知 URI scheme
+   （http/https/file/ftp/data/mailto/javascript），文件名中间的冒号放行。
+
+六轮（本版新增）：
+9. calibre 重打包 EPUB 打不开（《回到过去变成猫》《万历十五年》）：
+   这些书的 ZIP 条目标志位是 0x0816（含 bit 4 deflate 选项提示），zip_reader.c 的
+   掩码 0x080e 将其视为不支持直接拒绝整本书。掩码放宽为 0x081e，允许 bit 4；
+   加密位与掩码头仍拒绝，local header 一致性和 CRC 仍逐条校验。
+
+七轮（本版新增）：
+10. 静置发灰：静置全刷从"普通差分全刷"改为"从白强复位全刷"
+    （update_display_from_white：先把 back_fb 全设白再 GC16），白底每个像素都过完整
+    15→15 LUT，压住长期局刷后的电荷漂移；周期 20s->15s。波形表未改。
+
+【为适配 IDF v6.1 改的两处】（不影响功能）
+- drivers/epdiy/src/output_lcd/lcd_driver_s31.c：lcd_ll_select_clk_src / lcd_ll_set_group_clock_coeff
+  第一个参数由设备指针改为 group_id（S31 只有一组，传 0）。
+- boards/metalio-e-ink4-plus/sdkconfig.defaults：打开 CONFIG_ESP_WIFI_FTM_ENABLE=y，
+  否则 libnet80211.a 引用的 FTM 校准符号链接失败。
+
+【文件】
+- TreaderOS-metalio-e-ink4-plus-fixed-16MB.bin —— 16MB 整片镜像，偏移 0 开始一次刷完。
+- bootloader.bin / partition-table.bin / TreaderOS.bin —— 分段刷机用三件套（当前刷入的就是这套）。
+- CHANGES-round2/3/4/5/6/7.txt —— 各轮改动详情。
+
+【刷机命令】★ 重要：这块板走 USB-Serial/JTAG，必须用 --before usb-reset ★
+   在固件目录执行，PORT 换成实际串口（可能是 usbmodem101 / usbmodem1101，以 ls /dev/cu.usbmodem* 为准）：
+
+整片（会覆盖 NVS，配对令牌/Wi-Fi 清空）：
+  python3 -m esptool --chip esp32s31 -b 460800 --before usb-reset --after hard-reset write-flash \
+    0x0 TreaderOS-metalio-e-ink4-plus-fixed-16MB.bin
+
+分段（保留 NVS，推荐）：
+  python3 -m esptool --chip esp32s31 -b 460800 --before usb-reset --after hard-reset \
+    write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m \
+    0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 TreaderOS.bin
+（esptool v5 起 --flash-mode/--flash-size/--flash-freq 属于 write-flash 子命令，须放在 write-flash 之后。）
+
+★★★ 连不上时的唯一可靠办法（2026-12-12 实测坐实）★★★
+原因：TreaderOS 启动早期在 "sleep_gpio: Configure to i" 这一步就把 USB-Serial/JTAG 关了
+（省电策略）。app 跑起来后 USB 控制通道已消失，esptool 的 DTR/RTS 复位信号根本送不到芯片，
+所以 usb-reset / default-reset 会一直报 "No more data to read" 或 "TX path seems to be down"，
+端口也不重新枚举。拔插 USB 对电池供电设备不算复位，SoC 一直在跑。更关键：屏幕黑/白也是
+同一个原因（没跑到显示初始化），不代表变砖。
+
+ROM 只在复位瞬间采样 GPIO61(BOOT)，那一刻为低才进下载模式。因此正确姿势是：
+  1) USB 线插着，设备保持通着电
+  2) 按住 BOOT 键（本机＝橙色 AI 键）不要松手，保持 1-2 分钟
+  3) 同时循环触发复位，直到某次复位落在"按住"窗口内：
+     for i in $(seq 1 40); do
+       python3 -m esptool --chip esp32s31 -b 460800 --before usb-reset --after no-reset chip-id && break
+       sleep 4
+     done
+  4) chip-id 一旦成功（能看到 MAC: 1c:29:04:d5:30:e2）说明已进 ROM 下载模式，
+     立刻写入（此时不要再复位，芯片已被按住期间复位过）：
+     python3 -m esptool --chip esp32s31 -b 460800 --before no-reset --after watchdog-reset \
+       write-flash --flash-mode dio --flash-size 16MB --flash-freq 80m \
+       0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 TreaderOS.bin
+实测第 12 次尝试命中，写入 10984560 字节，hash 校验通过。
+
+判断是否刷成：看启动日志 app ELF file SHA256 是否变了（round7 = 3fdf33e9a，round6 = 5345e30fc）。
+注意：整片镜像覆盖 NVS（0x9000）；分段刷机保留 NVS。SD 卡内容不受影响。
