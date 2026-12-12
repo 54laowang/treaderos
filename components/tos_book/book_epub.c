@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <ctype.h>
 
@@ -267,7 +268,22 @@ static bool resolve_path(const char *base, const char *href, char out[EPUB_PATH_
             int a = hex(href[i + 1]), b = hex(href[i + 2]); if (a < 0 || b < 0) return false;
             c = (unsigned char)((a << 4) | b); i += 2;
         }
-        if (c < 32 || c == 127 || c == '\\' || c == ':' || c == '?' || used + 1 >= sizeof(decoded)) return false;
+        // 只拒绝已知 URI scheme（http/file/data 等协议注入），文件名中间的合法冒号放行。
+        // 用白名单而非 scheme 语法判定，避免误伤 chapter:1.xhtml 这类合法文件名。
+        // zip/Unix 文件名里冒号合法，部分 epub 章节名就带冒号，一刀切会导致整本书打不开。
+        // / Reject only known URI schemes (http/file/data injection); keep legal colons in names.
+        // A whitelist avoids false positives like chapter:1.xhtml. Some epubs use colons in
+        // chapter filenames; rejecting all of them breaks the whole book.
+        if (c < 32 || c == 127 || c == '\\' || c == '?' || used + 1 >= sizeof(decoded)) return false;
+        if (c == ':') {
+            static const char *const schemes[] = {
+                "http", "https", "file", "ftp", "data", "mailto", "javascript"
+            };
+            for (size_t k = 0; k < sizeof(schemes) / sizeof(schemes[0]); ++k) {
+                size_t sl = strlen(schemes[k]);
+                if (used == sl && !strncasecmp(decoded, schemes[k], sl)) return false;
+            }
+        }
         decoded[used++] = (char)c;
     }
     decoded[used] = 0;

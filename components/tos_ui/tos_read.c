@@ -68,9 +68,9 @@ static const char* TAG = "tos_read";
 #define PX_MIN 28
 #define PX_MAX 72   // 和 Treader 一样大 / As large as Treader's
 #define TOC_ROWS 12
-// FIX(ghosting): 10 -> 5。局刷累积的电平漂移会让画面坐着变灰，10 页才全刷一次太慢；
-// 每 5 页 GC16 一次能明显减少背景发灰，代价是翻页时多闪一次。
-#define SETTLE_EVERY 5   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
+// FIX(ghosting): 10 -> 5 -> 4。局刷累积的电平漂移会让画面坐着变灰；配合静置周期全刷，
+// 每 4 页 GC16 一次进一步压制背景发灰，代价是翻页时多闪一次。
+#define SETTLE_EVERY 4   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
 
 typedef enum { V_PAGE, V_BAR, V_TOC, V_MENU, V_DELETE, V_TYPESET } view_t;
 

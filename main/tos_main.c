@@ -914,7 +914,9 @@ static void ui_run(void) {
     // 不算空闲。/ Auto-lock (after Treader): lock once the set minutes pass since the last touch or key; an open
     // transfer, an app waiting on the network or a background file job do not count as idle.
     int64_t last_input_ms = esp_timer_get_time() / 1000, last_power_cfg_ms = 0;
-    bool settle_done = false;  // 本轮静置是否已刷过 / whether this idle stretch already settled
+    // 上次静置全刷时刻：白底电荷会随静置时间漂移变灰，需周期性 GC16 压回去，而非只刷一次。
+    // / Last idle-GC16 time: white drifts grey while resting, so settle periodically, not just once.
+    int64_t last_settle_ms = last_input_ms;
     tos_net_status_t power = {.lock_idle = 2};
     int64_t loop_prev_ms = esp_timer_get_time() / 1000;
     for (;;) {
@@ -930,16 +932,17 @@ static void ui_run(void) {
         }
         if (down || tos_ui_xfer_active() || tos_js_busy()) {
             last_input_ms = now;
-            // 有输入：允许下一次静止后再做一次静置全刷。/ New input: allow one more idle settle later.
-            settle_done = false;
+            // 有输入：静置计时重新开始（下一轮 SETTLE_IDLE_MS 后再刷）。/ New input restarts the idle timer.
         }
-        // 静置清残影：阅读页停手超过 SETTLE_IDLE_MS、本轮还没刷过，就整屏 GC16 一次，
-        // 把局刷累积的上一页灰影压干净。只刷一次，避免一直盯着看时反复闪屏；翻页/触摸会重新计时。
-        // / Idle settle: on a resting reading page past SETTLE_IDLE_MS, do one full GC16 to clear
-        // ghosting from partial updates. Once per idle stretch; input restarts the timer.
-        if (!down && !settle_done && tos_ui_read_active() && now - last_input_ms >= SETTLE_IDLE_MS) {
+        // 静置周期全刷：阅读页停手后，每隔 SETTLE_IDLE_MS 整屏 GC16 一次。
+        // 白底电荷会随静置时间漂移变灰（整屏均匀发灰），一次全刷压不住长时间盯读，必须周期性刷。
+        // 有翻页/触摸则重置计时；刷完更新 last_settle_ms，静置持续就按周期继续刷。
+        // / Periodic idle settle: on a resting reading page, full GC16 every SETTLE_IDLE_MS.
+        // White drifts grey while resting; one sweep cannot hold a long read. Input restarts the timer.
+        if (!down && tos_ui_read_active() && now - last_input_ms >= SETTLE_IDLE_MS &&
+            now - last_settle_ms >= SETTLE_IDLE_MS) {
             ESP_LOGI(TAG, "idle settle: GC16 after %lld ms", (long long)(now - last_input_ms));
-            settle_done = true;
+            last_settle_ms = now;
             present(tos_ui_redraw(TOS_REFRESH_GC16));
         }
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
@@ -947,7 +950,7 @@ static void ui_run(void) {
             lock_or_off(power.lock_mode);
             down = false;
             last_input_ms = esp_timer_get_time() / 1000;
-            settle_done = false;  // 解锁后重新计时静置全刷 / re-arm idle settle after unlock
+            last_settle_ms = last_input_ms;  // 解锁后重新计时静置全刷 / re-arm idle settle after unlock
             ignore_key_until = last_input_ms + KEY_IGNORE_MS;
             continue;
         }
