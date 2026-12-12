@@ -63,11 +63,11 @@ static const char* TAG = "tos";
 #define POWER_KEY_POLL_MS 200
 // 唤醒或开机后这段时间里的电源键短按不算。/ Ignore power-key shorts this long after boot or wake.
 #define KEY_IGNORE_MS 2000
-// 阅读页静置超过这个时间（无翻页/触摸）做一次 GC16 全刷，清掉局刷累积的上一页灰残影。
-// 只刷一次，直到下次输入重新计时；要小于自动锁屏时间（默认 2 分钟），锁屏流程本身已用 GC16 刷回。
-// / After this much idle time on a reading page, do one GC16 full refresh to clear gray ghosting
-// accumulated by partial updates. Once only, until the next input resets it; keep it below auto-lock.
-#define SETTLE_IDLE_MS 20000
+// 阅读页静置超过这个时间（无翻页/触摸）做一次强复位全刷，压掉白底随静置漂移的发灰。
+// 要小于自动锁屏时间（默认 2 分钟），锁屏流程本身已用 GC16 刷回。
+// / After this much idle time on a reading page, do a strong reset refresh to hold back the
+// white background drifting gray. Keep it below auto-lock; locking itself already does GC16.
+#define SETTLE_IDLE_MS 15000
 // 横向移动超过这么多算滑动翻页，超过 TAP_SLOP 算滑出、取消点按。/ Horizontal travel past this is a page swipe; past
 // TAP_SLOP the tap is cancelled.
 #define SWIPE_PX 100
@@ -934,16 +934,21 @@ static void ui_run(void) {
             last_input_ms = now;
             // 有输入：静置计时重新开始（下一轮 SETTLE_IDLE_MS 后再刷）。/ New input restarts the idle timer.
         }
-        // 静置周期全刷：阅读页停手后，每隔 SETTLE_IDLE_MS 整屏 GC16 一次。
-        // 白底电荷会随静置时间漂移变灰（整屏均匀发灰），一次全刷压不住长时间盯读，必须周期性刷。
+        // 静置周期强复位：阅读页停手后，每隔 SETTLE_IDLE_MS 整屏从白基准 GC16 全刷一次。
+        // 普通差分全刷在画面没变时只做原地抖白，白底电荷漂移压不住；从白刷先把 back_fb
+        // 全设白再走 GC16，白底每个像素都过完整 15→15 LUT，是锁屏/唤醒用的最强复位。
         // 有翻页/触摸则重置计时；刷完更新 last_settle_ms，静置持续就按周期继续刷。
-        // / Periodic idle settle: on a resting reading page, full GC16 every SETTLE_IDLE_MS.
-        // White drifts grey while resting; one sweep cannot hold a long read. Input restarts the timer.
+        // / Periodic idle settle: on a resting reading page, a from-white GC16 full refresh every
+        // SETTLE_IDLE_MS. A plain diff full refresh only dithers already-white pixels and cannot hold
+        // the drifting gray; from-white resets back_fb to white so every white pixel runs the full LUT.
         if (!down && tos_ui_read_active() && now - last_input_ms >= SETTLE_IDLE_MS &&
             now - last_settle_ms >= SETTLE_IDLE_MS) {
-            ESP_LOGI(TAG, "idle settle: GC16 after %lld ms", (long long)(now - last_input_ms));
+            ESP_LOGI(TAG, "idle settle: from-white GC16 after %lld ms", (long long)(now - last_input_ms));
             last_settle_ms = now;
-            present(tos_ui_redraw(TOS_REFRESH_GC16));
+            // 先重画当前页刷新 front_fb，再从白基准全刷，避免把旧帧内容刷成白屏。
+            // Redraw the current page into front_fb first, then refresh from the white baseline.
+            (void)tos_ui_redraw(TOS_REFRESH_NONE);
+            guard_draw_result(&s_hl, update_display_from_white(&s_hl));
         }
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
             ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
